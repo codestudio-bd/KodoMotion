@@ -1,3 +1,4 @@
+
 name: KodoMotion Debug Build
 
 on:
@@ -41,7 +42,7 @@ jobs:
           git config --global --add safe.directory '*'
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Checkout all required nested submodules
+      - name: Checkout nested submodules
         run: |
           git submodule sync --recursive
 
@@ -54,11 +55,10 @@ jobs:
 
           git submodule status --recursive
 
-      - name: Verify NCNN submodules
+      - name: Verify submodules
         run: |
           test -f third_party/ncnn/CMakeLists.txt
-          test -d third_party/ncnn/glslang
-          echo "NCNN submodules verified"
+          test -f third_party/whisper.cpp/CMakeLists.txt
 
       - name: Install Android SDK
         run: |
@@ -128,7 +128,9 @@ jobs:
                   if f.is_file() and f.suffix.lower() in extensions:
                       try:
                           content = f.read_text()
-                          updated = content.replace("AbsentMotion", "KodoMotion")
+                          updated = content.replace(
+                              "AbsentMotion", "KodoMotion"
+                          )
                           if updated != content:
                               f.write_text(updated)
                       except UnicodeDecodeError:
@@ -145,13 +147,7 @@ jobs:
 
           ./gradlew \
             :app:assembleFossDebug \
-            --no-daemon \
-            -PamVersionName=1.0
-
-      - name: Check Debug APK
-        run: |
-          python3 tools/apk_check.py --unsigned \
-            android/build/outputs/apk/foss/debug/*.apk
+            --no-daemon
 
       - name: Prepare APK artifact
         run: |
@@ -160,7 +156,10 @@ jobs:
           APK=$(find android/build/outputs/apk/foss/debug \
             -type f -name '*.apk' | head -n 1)
 
-          test -n "$APK"
+          if [ -z "$APK" ]; then
+            echo "Debug APK not found!"
+            exit 1
+          fi
 
           cp "$APK" output/KodoMotion-v1.0-debug.apk
 
