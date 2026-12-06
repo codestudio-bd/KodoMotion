@@ -1,109 +1,121 @@
-name: KodoMotion Build
+name: KodoMotion Debug Build
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
   pull_request:
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
 
 jobs:
-  android-debug:
-    name: Android Debug APK
+  debug-apk:
+    name: KodoMotion Android Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 170
+    container: debian:trixie
 
     env:
+      DEBIAN_FRONTEND: noninteractive
       ANDROID_HOME: /opt/android-sdk
       ANDROID_NDK: /opt/android-sdk/ndk/30.0.16248370
 
     steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates curl unzip xz-utils bzip2 \
+            python3 build-essential clang lld ninja-build \
+            openjdk-21-jdk-headless
+
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: recursive
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git curl unzip xz-utils python3 \
-            build-essential clang lld ninja-build
-
-      - name: Set up Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
 
       - name: Install Android SDK
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
-          curl -fsSL \
-            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
-            -o /tmp/android-tools.zip
+          curl -fsSL -o /tmp/cmdline-tools.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
 
-          unzip -q /tmp/android-tools.zip -d /tmp/android-tools
-          mv /tmp/android-tools/cmdline-tools \
-            "$ANDROID_HOME/cmdline-tools/latest"
+          echo '2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  /tmp/cmdline-tools.zip' | sha256sum -c -
 
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+          mv /tmp/cmdline-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
 
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
-            "platforms;android-37" \
+            "platforms;android-37.0" \
             "build-tools;37.0.0" \
             "cmake;3.31.6" \
             "ndk;30.0.16248370"
 
-      - name: Temporary KodoMotion branding
-        shell: bash
+      - name: Prepare source
+        run: |
+          rm -rf \
+            third_party/whisper.cpp/models \
+            third_party/whisper.cpp/examples \
+            third_party/whisper.cpp/bindings \
+            third_party/ncnn/examples \
+            third_party/ncnn/benchmark \
+            third_party/ncnn/python \
+            third_party/ncnn/images
+
+          echo 'org.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64' >> gradle.properties
+
+      - name: Apply temporary KodoMotion branding
         run: |
           python3 - <<'PY'
           from pathlib import Path
 
+          # Change only Android application ID.
           p = Path("android/build.gradle.kts")
           s = p.read_text()
-
           old = 'applicationId = "app.absentmotion"'
           new = 'applicationId = "com.kodo.motion"'
 
           if old not in s:
-              raise SystemExit("Could not find Android applicationId")
+              raise SystemExit("Android applicationId not found")
 
           p.write_text(s.replace(old, new, 1))
 
-          manifest = Path("android/src/main/AndroidManifest.xml")
-          if manifest.exists():
-              s = manifest.read_text()
-              s = s.replace('android:label="AbsentMotion"',
-                            'android:label="KodoMotion"')
-              manifest.write_text(s)
+          # Change visible app branding in Android resources.
+          roots = [
+              Path("android/src/main"),
+              Path("shared/res"),
+          ]
 
-          strings = Path("shared/res/values/strings.xml")
-          if strings.exists():
-              s = strings.read_text()
-              s = s.replace("AbsentMotion", "KodoMotion")
-              strings.write_text(s)
+          extensions = {
+              ".xml", ".json", ".properties", ".txt", ".kt",
+          }
+
+          for root in roots:
+              if not root.exists():
+                  continue
+
+              for f in root.rglob("*"):
+                  if f.is_file() and f.suffix.lower() in extensions:
+                      try:
+                          s = f.read_text()
+                          updated = s.replace("AbsentMotion", "KodoMotion")
+                          if updated != s:
+                              f.write_text(updated)
+                      except UnicodeDecodeError:
+                          pass
+
+          # Keep original NOTICE and license attribution unchanged.
           PY
 
-      - name: Prepare build
-        run: |
-          rm -rf third_party/whisper.cpp/models \
-                 third_party/whisper.cpp/examples \
-                 third_party/whisper.cpp/bindings \
-                 third_party/ncnn/examples \
-                 third_party/ncnn/benchmark \
-                 third_party/ncnn/python \
-                 third_party/ncnn/images
-
-      - name: Build Android Skia
+      - name: Build Skia
         run: tools/build_skia.sh
 
-      - name: Build Debug APK
+      - name: Build KodoMotion Debug APK
         run: |
           chmod +x gradlew
           ./gradlew \
@@ -111,18 +123,24 @@ jobs:
             --no-daemon \
             -PamVersionName=1.0
 
-      - name: Rename APK
+      - name: Check Debug APK
+        run: |
+          python3 tools/apk_check.py --unsigned \
+            android/build/outputs/apk/foss/debug/*.apk
+
+      - name: Prepare APK artifact
         run: |
           mkdir -p output
+
           APK=$(find android/build/outputs/apk/foss/debug \
-            -name '*.apk' -type f | head -n 1)
+            -type f -name '*.apk' | head -n 1)
 
           test -n "$APK"
           cp "$APK" output/KodoMotion-v1.0-debug.apk
 
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
+      - name: Upload KodoMotion Debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: KodoMotion-Android-Debug
+          name: KodoMotion-Android-Debug-v1.0
           path: output/KodoMotion-v1.0-debug.apk
           if-no-files-found: error
