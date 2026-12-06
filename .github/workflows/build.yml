@@ -34,7 +34,13 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          submodules: recursive
+          submodules: false
+
+      - name: Checkout required submodules
+        run: |
+          git submodule update --init --depth=1 \
+            third_party/ncnn \
+            third_party/whisper.cpp
 
       - name: Install Android SDK
         run: |
@@ -74,9 +80,9 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          # Change only Android application ID.
           p = Path("android/build.gradle.kts")
           s = p.read_text()
+
           old = 'applicationId = "app.absentmotion"'
           new = 'applicationId = "com.kodo.motion"'
 
@@ -85,7 +91,6 @@ jobs:
 
           p.write_text(s.replace(old, new, 1))
 
-          # Change visible app branding in Android resources.
           roots = [
               Path("android/src/main"),
               Path("shared/res"),
@@ -102,18 +107,17 @@ jobs:
               for f in root.rglob("*"):
                   if f.is_file() and f.suffix.lower() in extensions:
                       try:
-                          s = f.read_text()
-                          updated = s.replace("AbsentMotion", "KodoMotion")
-                          if updated != s:
+                          content = f.read_text()
+                          updated = content.replace("AbsentMotion", "KodoMotion")
+                          if updated != content:
                               f.write_text(updated)
                       except UnicodeDecodeError:
                           pass
-
-          # Keep original NOTICE and license attribution unchanged.
           PY
 
       - name: Build Skia
-        run: tools/build_skia.sh
+        run: |
+          tools/build_skia.sh
 
       - name: Build KodoMotion Debug APK
         run: |
