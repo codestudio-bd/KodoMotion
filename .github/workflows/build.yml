@@ -38,13 +38,27 @@ jobs:
 
       - name: Fix Git safe directory
         run: |
+          git config --global --add safe.directory '*'
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Checkout required submodules
+      - name: Checkout all required nested submodules
         run: |
-          git submodule update --init --depth=1 \
+          git submodule sync --recursive
+
+          git submodule update \
+            --init \
+            --recursive \
+            --depth=1 \
             third_party/ncnn \
             third_party/whisper.cpp
+
+          git submodule status --recursive
+
+      - name: Verify NCNN submodules
+        run: |
+          test -f third_party/ncnn/CMakeLists.txt
+          test -d third_party/ncnn/glslang
+          echo "NCNN submodules verified"
 
       - name: Install Android SDK
         run: |
@@ -56,6 +70,7 @@ jobs:
           echo '2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  /tmp/cmdline-tools.zip' | sha256sum -c -
 
           unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+
           mv /tmp/cmdline-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
 
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
@@ -127,6 +142,7 @@ jobs:
       - name: Build KodoMotion Debug APK
         run: |
           chmod +x gradlew
+
           ./gradlew \
             :app:assembleFossDebug \
             --no-daemon \
@@ -145,6 +161,7 @@ jobs:
             -type f -name '*.apk' | head -n 1)
 
           test -n "$APK"
+
           cp "$APK" output/KodoMotion-v1.0-debug.apk
 
       - name: Upload KodoMotion Debug APK
