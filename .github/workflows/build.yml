@@ -36,6 +36,10 @@ jobs:
         with:
           submodules: false
 
+      - name: Fix Git safe directory
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Checkout required submodules
         run: |
           git submodule update --init --depth=1 \
@@ -45,6 +49,7 @@ jobs:
       - name: Install Android SDK
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
+
           curl -fsSL -o /tmp/cmdline-tools.zip \
             https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
 
